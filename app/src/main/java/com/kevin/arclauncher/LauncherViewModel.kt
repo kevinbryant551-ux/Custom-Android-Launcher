@@ -24,7 +24,6 @@ import com.kevin.arclauncher.data.IconPack
 import com.kevin.arclauncher.data.IconLoader
 import com.kevin.arclauncher.data.LauncherLayout
 import com.kevin.arclauncher.data.LayoutStore
-import com.kevin.arclauncher.data.MAX_WIDGET_SPAN_Y
 import com.kevin.arclauncher.data.addPage
 import com.kevin.arclauncher.data.insertPage
 import com.kevin.arclauncher.data.moveInDock
@@ -34,7 +33,8 @@ import com.kevin.arclauncher.data.moveToPage
 import com.kevin.arclauncher.data.removePage
 import com.kevin.arclauncher.data.removeWidget
 import com.kevin.arclauncher.data.resizeWidget
-import com.kevin.arclauncher.data.HOME_COLUMNS
+import com.kevin.arclauncher.data.defaultGridFor
+import com.kevin.arclauncher.data.withGrid
 import com.kevin.arclauncher.data.moveItem
 import com.kevin.arclauncher.data.normalized
 import com.kevin.arclauncher.ui.WIDGET_ROW_HEIGHT_DP
@@ -78,7 +78,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
     val apps = _apps.asStateFlow()
 
-    private val _layout = MutableStateFlow(store.load())
+    private val _layout = MutableStateFlow(store.load().let { saved ->
+        // First run on this install (or an upgrade from before grids were adjustable): pick a grid
+        // that suits the screen. Phones keep the 4x6 they always had.
+        if (saved.gridChosen) saved
+        else defaultGridFor(application.resources.configuration.smallestScreenWidthDp)
+            .let { (c, r) -> saved.withGrid(c, r).normalized() }
+            .also(store::save)
+    })
     val layout = _layout.asStateFlow()
 
     /** Fires when the Home button is pressed while we're already the front activity. */
@@ -282,7 +289,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         edit { it.addWidget(page, HomeItem.Widget(id, spanX, spanY)) }
     }
 
-    fun resizeWidget(id: Int, spanX: Int, spanY: Int) = edit { it.resizeWidget(id, spanX, spanY, HOME_COLUMNS) }
+    fun resizeWidget(id: Int, spanX: Int, spanY: Int) = edit { it.resizeWidget(id, spanX, spanY) }
+
+    fun setGrid(columns: Int, rows: Int) = edit { it.withGrid(columns, rows) }
 
     fun removeWidget(id: Int) {
         widgetHost.deleteAppWidgetId(id)
@@ -290,15 +299,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun defaultSpan(info: AppWidgetProviderInfo): Pair<Int, Int> {
+        val columns = _layout.value.columns
+        val rows = _layout.value.rows
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && info.targetCellWidth > 0 && info.targetCellHeight > 0) {
-            return info.targetCellWidth.coerceIn(1, HOME_COLUMNS) to info.targetCellHeight.coerceIn(1, MAX_WIDGET_SPAN_Y)
+            return info.targetCellWidth.coerceIn(1, columns) to info.targetCellHeight.coerceIn(1, rows)
         }
-        // minWidth/minHeight are pixels; turn them into our grid cells.
+        // minWidth/minHeight are pixels; turn them into our grid cells. Cells are measured on the
+        // shorter screen side so the answer is the same in either orientation.
         val res = getApplication<Application>().resources
         val density = res.displayMetrics.density
-        val cellWidthDp = (res.configuration.screenWidthDp - 24f) / HOME_COLUMNS
-        val x = ceil(info.minWidth / density / cellWidthDp).toInt().coerceIn(1, HOME_COLUMNS)
-        val y = ceil(info.minHeight / density / WIDGET_ROW_HEIGHT_DP).toInt().coerceIn(1, MAX_WIDGET_SPAN_Y)
+        val cellWidthDp = (res.configuration.smallestScreenWidthDp - 24f) / columns
+        val x = ceil(info.minWidth / density / cellWidthDp).toInt().coerceIn(1, columns)
+        val y = ceil(info.minHeight / density / WIDGET_ROW_HEIGHT_DP).toInt().coerceIn(1, rows)
         return x to y
     }
 

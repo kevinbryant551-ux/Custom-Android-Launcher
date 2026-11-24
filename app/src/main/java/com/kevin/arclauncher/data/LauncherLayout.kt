@@ -19,6 +19,11 @@ data class LauncherLayout(
     /** Package of the chosen icon pack, or null for the apps' own icons. */
     val iconPack: String? = null,
     val initialized: Boolean = false,
+    /** Home grid size. Fixed per device (not per orientation) so rotating never reshuffles icons. */
+    val columns: Int = DEFAULT_COLUMNS,
+    val rows: Int = DEFAULT_ROWS,
+    /** False until a grid was picked for this screen size (automatically on first run, or by the user). */
+    val gridChosen: Boolean = false,
     /** Single-page home from v0.1; moved into [pages] by [migrated]. */
     @SerialName("home") val legacyHome: List<HomeItem> = emptyList(),
 )
@@ -60,13 +65,35 @@ val HomeItem.cellKey: String
         is HomeItem.Widget -> "widget:$id"
     }
 
-const val DOCK_CAPACITY = 5
-const val HOME_COLUMNS = 4
-const val FIRST_PAGE_ROWS = 5 // the home page loses a row to the clock
-const val PAGE_ROWS = 6
-const val MAX_WIDGET_SPAN_Y = PAGE_ROWS
+const val DEFAULT_COLUMNS = 4
+const val DEFAULT_ROWS = 6
+val GRID_COLUMNS_RANGE = 3..8
+val GRID_ROWS_RANGE = 3..8
+const val MIN_DOCK_CAPACITY = 5
+const val MAX_DOCK_CAPACITY = 8
 
-fun LauncherLayout.rowsFor(page: Int) = if (page == homePage && showClock) FIRST_PAGE_ROWS else PAGE_ROWS
+/** The dock holds at least five apps, and one per grid column on wider grids. */
+val LauncherLayout.dockCapacity: Int get() = columns.coerceIn(MIN_DOCK_CAPACITY, MAX_DOCK_CAPACITY)
+
+/** The home page loses a row to the clock. */
+fun LauncherLayout.rowsFor(page: Int) = if (page == homePage && showClock) (rows - 1).coerceAtLeast(1) else rows
+
+/**
+ * Default grid for a screen whose shorter side is [smallestWidthDp] (Android's "smallest width",
+ * which doesn't change on rotation): phones 4x6, small tablets and unfolded foldables 5x5, tablets 6x5.
+ */
+fun defaultGridFor(smallestWidthDp: Int): Pair<Int, Int> = when {
+    smallestWidthDp >= 720 -> 6 to 5
+    smallestWidthDp >= 600 -> 5 to 5
+    else -> DEFAULT_COLUMNS to DEFAULT_ROWS
+}
+
+/** Changes the grid. Items keep their cell when it still fits; the rest flow into free cells or later pages. */
+fun LauncherLayout.withGrid(columns: Int, rows: Int): LauncherLayout = copy(
+    columns = columns.coerceIn(GRID_COLUMNS_RANGE),
+    rows = rows.coerceIn(GRID_ROWS_RANGE),
+    gridChosen = true,
+)
 
 fun LauncherLayout.migrated(): LauncherLayout {
     if (legacyHome.isEmpty()) return if (pages.isEmpty()) copy(pages = listOf(HomePage())) else this
@@ -135,8 +162,9 @@ fun LauncherLayout.addToHome(keys: List<String>, page: Int = 0): LauncherLayout 
     return copy(pages = pages.mapIndexed { i, pg -> if (i == p) pg.copy(items = pg.items + added) else pg })
 }
 
+/** Adds what fits; never pushes out apps already in the dock (it can be over capacity after a grid change). */
 fun LauncherLayout.addToDock(keys: List<String>): LauncherLayout =
-    copy(dock = (dock + keys.filterNot { it in dock }).distinct().take(DOCK_CAPACITY))
+    copy(dock = dock + keys.distinct().filterNot { it in dock }.take((dockCapacity - dock.size).coerceAtLeast(0)))
 
 fun LauncherLayout.removeFromHome(item: HomeItem): LauncherLayout = mapItems { it - item }
 
@@ -229,9 +257,9 @@ fun LauncherLayout.addWidget(page: Int, widget: HomeItem.Widget): LauncherLayout
     return copy(pages = pages.mapIndexed { i, pg -> if (i == p) pg.copy(items = pg.items + widget) else pg })
 }
 
-fun LauncherLayout.resizeWidget(id: Int, spanX: Int, spanY: Int, columns: Int): LauncherLayout = mapItems { items ->
+fun LauncherLayout.resizeWidget(id: Int, spanX: Int, spanY: Int): LauncherLayout = mapItems { items ->
     items.map {
-        if (it is HomeItem.Widget && it.id == id) it.copy(spanX = spanX.coerceIn(1, columns), spanY = spanY.coerceIn(1, MAX_WIDGET_SPAN_Y)) else it
+        if (it is HomeItem.Widget && it.id == id) it.copy(spanX = spanX.coerceIn(1, columns), spanY = spanY.coerceIn(1, rows)) else it
     }
 }
 
@@ -308,7 +336,7 @@ fun LauncherLayout.normalized(): LauncherLayout {
     var i = 0
     while (i < pages.size || carry.isNotEmpty()) {
         val page = pages.getOrElse(i) { HomePage() }
-        val (placed, overflow) = placeItems(page.items + carry, page.cells, HOME_COLUMNS, rowsFor(i))
+        val (placed, overflow) = placeItems(page.items + carry, page.cells, columns, rowsFor(i))
         val order = placed.map { it.item }
         out += HomePage(
             items = (page.items + carry).filter { it in order },
@@ -324,9 +352,9 @@ fun LauncherLayout.normalized(): LauncherLayout {
 fun LauncherLayout.moveItem(page: Int, item: HomeItem, x: Int, y: Int): LauncherLayout? {
     val pg = pages.getOrNull(page) ?: return null
     val rows = rowsFor(page)
-    val (w, h) = item.span(HOME_COLUMNS, rows)
-    if (x < 0 || y < 0 || x + w > HOME_COLUMNS || y + h > rows) return null
-    val others = placeItems(pg.items, pg.cells, HOME_COLUMNS, rows).first.filter { it.item != item }
+    val (w, h) = item.span(columns, rows)
+    if (x < 0 || y < 0 || x + w > columns || y + h > rows) return null
+    val others = placeItems(pg.items, pg.cells, columns, rows).first.filter { it.item != item }
     if (others.any { it.overlaps(x, y, w, h) }) return null
     return copy(pages = pages.mapIndexed { i, p -> if (i == page) p.copy(cells = p.cells + (item.cellKey to Cell(x, y))) else p })
 }

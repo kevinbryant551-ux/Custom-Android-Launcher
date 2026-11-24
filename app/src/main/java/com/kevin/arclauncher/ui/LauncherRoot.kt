@@ -31,6 +31,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -38,7 +39,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kevin.arclauncher.LauncherActions
 import com.kevin.arclauncher.LauncherViewModel
 import com.kevin.arclauncher.data.AppEntry
-import com.kevin.arclauncher.data.HOME_COLUMNS
 import com.kevin.arclauncher.data.HomeItem
 import com.kevin.arclauncher.data.placeItems
 import com.kevin.arclauncher.data.rowsFor
@@ -111,7 +111,8 @@ fun LauncherRoot(viewModel: LauncherViewModel, actions: LauncherActions) {
         val grid = dropTargets.pageGrids[page] ?: return null
         if (!grid.contains(at)) return null
         val rows = layout.rowsFor(page)
-        val x = ((at.x - grid.left) / (grid.width / HOME_COLUMNS)).toInt().coerceIn(0, HOME_COLUMNS - 1)
+        val columns = layout.columns
+        val x = ((at.x - grid.left) / (grid.width / columns)).toInt().coerceIn(0, columns - 1)
         val y = ((at.y - grid.top) / (grid.height / rows)).toInt().coerceIn(0, rows - 1)
         return Triple(page, x, y)
     }
@@ -125,7 +126,7 @@ fun LauncherRoot(viewModel: LauncherViewModel, actions: LauncherActions) {
         }
         val (page, x, y) = cellAt(at) ?: return
         val pg = layout.pages.getOrNull(page) ?: return
-        val occupant = placeItems(pg.items, pg.cells, HOME_COLUMNS, layout.rowsFor(page)).first.firstOrNull { it.covers(x, y) }?.item
+        val occupant = placeItems(pg.items, pg.cells, layout.columns, layout.rowsFor(page)).first.firstOrNull { it.covers(x, y) }?.item
         when (occupant) {
             is HomeItem.App -> if (occupant.key != key) viewModel.dropOnApp(page, occupant, HomeItem.App(key))
             is HomeItem.FolderRef -> viewModel.addToFolder(occupant.id, key, page)
@@ -137,7 +138,8 @@ fun LauncherRoot(viewModel: LauncherViewModel, actions: LauncherActions) {
     // The drawer and folder register their own handlers later, which take precedence.
     BackHandler { }
 
-    CompositionLocalProvider(LocalIconLoader provides viewModel.iconLoader) {
+    val iconSize = baseIconSize(LocalConfiguration.current.smallestScreenWidthDp)
+    CompositionLocalProvider(LocalIconLoader provides viewModel.iconLoader, LocalIconSize provides iconSize) {
         // Fade the home layer out under the drawer so only the wallpaper shows through it. While an
         // app is dragged out, the drawer turns invisible (it must stay composed to keep the gesture).
         val showDrawer = drawerOpen && !drawerGhosted
@@ -184,10 +186,10 @@ fun LauncherRoot(viewModel: LauncherViewModel, actions: LauncherActions) {
             drawerDrag?.let { drag ->
                 // Outline of the cell it will land in.
                 cellAt(drag.position)?.let { (page, x, y) ->
-                    dropTargets.pageGrids[page]?.let { grid -> DropOutline(grid, x, y, layout.rowsFor(page)) }
+                    dropTargets.pageGrids[page]?.let { grid -> DropOutline(grid, x, y, layout.columns, layout.rowsFor(page)) }
                 }
                 // The icon under the finger.
-                val half = with(density) { (IconSize / 2).toPx() }
+                val half = with(density) { (iconSize / 2).toPx() }
                 Box(
                     Modifier
                         .offset { IntOffset((drag.position.x - half).roundToInt(), (drag.position.y - half * 2.2f).roundToInt()) }
@@ -227,9 +229,9 @@ fun LauncherRoot(viewModel: LauncherViewModel, actions: LauncherActions) {
 }
 
 @Composable
-private fun DropOutline(grid: Rect, x: Int, y: Int, rows: Int) {
+private fun DropOutline(grid: Rect, x: Int, y: Int, columns: Int, rows: Int) {
     val density = LocalDensity.current
-    val cellW = grid.width / HOME_COLUMNS
+    val cellW = grid.width / columns
     val cellH = grid.height / rows
     with(density) {
         Box(

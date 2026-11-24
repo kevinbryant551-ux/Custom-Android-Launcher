@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -76,6 +77,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -85,7 +87,7 @@ import androidx.compose.ui.unit.sp
 import com.kevin.arclauncher.LauncherActions
 import com.kevin.arclauncher.LauncherViewModel
 import com.kevin.arclauncher.data.AppEntry
-import com.kevin.arclauncher.data.DOCK_CAPACITY
+import com.kevin.arclauncher.data.dockCapacity
 import com.kevin.arclauncher.data.Folder
 import com.kevin.arclauncher.data.LauncherLayout
 import com.kevin.arclauncher.data.SECTION_INDEX
@@ -94,9 +96,13 @@ import com.kevin.arclauncher.data.matchesQuery
 import com.kevin.arclauncher.data.sectionOrder
 import kotlinx.coroutines.launch
 
-const val DRAWER_COLUMNS = 4
+/** On wide screens the drawer's content is centered and capped at this width. */
+private val DrawerMaxWidth = 880.dp
 
-/** Rows of the drawer's LazyColumn: a sticky letter header, then rows of [DRAWER_COLUMNS] apps. */
+/** Drawer columns for a window [widthDp] wide: 4 on phones, more on tablets (about 104dp per app). */
+fun drawerColumnsFor(widthDp: Int): Int = ((minOf(widthDp, DrawerMaxWidth.value.toInt()) - 40) / 104).coerceIn(4, 8)
+
+/** Rows of the drawer's LazyColumn: a sticky letter header, then rows of [drawerColumnsFor] apps. */
 private sealed interface DrawerRow {
     val section: String
     val id: String
@@ -153,10 +159,11 @@ fun AppDrawer(
     }
     val sections = remember(visible) { buildSections(visible, { it.label }) }
     val ordered = remember(sections) { sections.flatMap { it.items } }
-    val rows = remember(sections) {
+    val columns = drawerColumnsFor(LocalConfiguration.current.screenWidthDp)
+    val rows = remember(sections, columns) {
         sections.flatMap { s ->
             listOf<DrawerRow>(DrawerRow.Header(s.key)) +
-                s.items.chunked(DRAWER_COLUMNS).mapIndexed { i, chunk -> DrawerRow.Apps(s.key, chunk, i) }
+                s.items.chunked(columns).mapIndexed { i, chunk -> DrawerRow.Apps(s.key, chunk, i) }
         }
     }
     val headerIndex = remember(rows) {
@@ -172,8 +179,8 @@ fun AppDrawer(
         selected = emptySet()
     }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF0E1116).copy(alpha = 0.82f))) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF0E1116).copy(alpha = 0.82f)), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = DrawerMaxWidth).fillMaxSize().statusBarsPadding().imePadding()) {
             if (selecting) {
                 SelectionBar(
                     count = selected.size,
@@ -187,7 +194,7 @@ fun AppDrawer(
                     },
                     onAddDock = {
                         val added = viewModel.addToDock(selectedApps.map { it.key })
-                        actions.toast(if (added < selectedApps.size) "Dock holds $DOCK_CAPACITY apps; added what fit" else "Added to dock")
+                        actions.toast(if (added < selectedApps.size) "Dock holds ${layout.dockCapacity} apps; added what fit" else "Added to dock")
                         finish()
                     },
                     onInfo = { actions.appInfo(selectedApps); finish() },
@@ -259,7 +266,7 @@ fun AppDrawer(
                                             ),
                                         )
                                     }
-                                    repeat(DRAWER_COLUMNS - row.apps.size) { Spacer(Modifier.weight(1f)) }
+                                    repeat(columns - row.apps.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                         }

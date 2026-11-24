@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -39,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +65,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -79,7 +83,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.kevin.arclauncher.LauncherActions
 import com.kevin.arclauncher.LauncherViewModel
 import com.kevin.arclauncher.data.AppEntry
-import com.kevin.arclauncher.data.HOME_COLUMNS
+import com.kevin.arclauncher.data.GRID_COLUMNS_RANGE
+import com.kevin.arclauncher.data.GRID_ROWS_RANGE
+import com.kevin.arclauncher.data.defaultGridFor
+import com.kevin.arclauncher.data.dockCapacity
 import com.kevin.arclauncher.data.HomeItem
 import com.kevin.arclauncher.data.HomePage
 import com.kevin.arclauncher.data.LauncherLayout
@@ -124,6 +131,7 @@ fun HomeScreen(
     onAddWidget: (page: Int) -> Unit,
 ) {
     var iconPackDialog by remember { mutableStateOf(false) }
+    var gridDialog by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     var backgroundMenuAt by remember { mutableStateOf<Offset?>(null) }
     var confirmRemovePage by remember { mutableStateOf<Int?>(null) }
@@ -231,12 +239,22 @@ fun HomeScreen(
                         text = { Text(if (layout.showSearchBar) "Hide search bar" else "Show search bar") },
                         onClick = { close(); viewModel.setSearchBarVisible(!layout.showSearchBar) },
                     )
+                    DropdownMenuItem(text = { Text("Home screen grid") }, onClick = { close(); gridDialog = true })
                     DropdownMenuItem(text = { Text("Icon pack") }, onClick = { close(); iconPackDialog = true })
                     DropdownMenuItem(text = { Text("Wallpaper") }, onClick = { close(); actions.openWallpaperPicker() })
                     DropdownMenuItem(text = { Text("All apps") }, onClick = { close(); onOpenDrawer(false) })
                 }
             }
         }
+    }
+
+    if (gridDialog) {
+        GridDialog(
+            columns = layout.columns,
+            rows = layout.rows,
+            onDismiss = { gridDialog = false },
+            onConfirm = { c, r -> gridDialog = false; viewModel.setGrid(c, r) },
+        )
     }
 
     if (iconPackDialog) {
@@ -273,9 +291,10 @@ private fun HomePageContent(
     onOpenFolder: (String) -> Unit,
 ) {
     val rows = layout.rowsFor(index)
+    val columns = layout.columns
     // Hide items whose app is gone (uninstalled, or a paused work profile) without freeing their cell.
     val placed = remember(page, layout.folders, appsByKey) {
-        placeItems(page.items, page.cells, HOME_COLUMNS, rows).first.filter { p ->
+        placeItems(page.items, page.cells, columns, rows).first.filter { p ->
             when (val item = p.item) {
                 is HomeItem.App -> item.key in appsByKey
                 is HomeItem.FolderRef -> layout.folders[item.id]?.apps?.any { it in appsByKey } == true
@@ -284,13 +303,16 @@ private fun HomePageContent(
         }
     }
     var drag by remember { mutableStateOf<Drag?>(null) }
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val baseIcon = LocalIconSize.current
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        if (index == layout.homePage) {
+        if (index == layout.homePage && (layout.showClock || layout.showSearchBar)) {
             // Registered as items so a long-press on them isn't also taken as a long-press on the page.
-            if (layout.showClock) {
+            val clock = @Composable {
                 Box(Modifier.onGloballyPositioned { itemBounds["ui:clock"] = it.boundsInRoot() }) {
                     ClockGlance(
+                        compact = landscape,
                         onClick = actions::openClock,
                         onRemove = { viewModel.setClockVisible(false) },
                         onEasterEgg = { actions.toast(viewModel.toggleBearIcons()) },
@@ -298,23 +320,36 @@ private fun HomePageContent(
                 }
                 DisposableEffect(Unit) { onDispose { itemBounds.remove("ui:clock") } }
             }
-            if (layout.showSearchBar) {
-                Box(Modifier.onGloballyPositioned { itemBounds["ui:search"] = it.boundsInRoot() }) {
+            val search = @Composable { modifier: Modifier ->
+                Box(modifier.onGloballyPositioned { itemBounds["ui:search"] = it.boundsInRoot() }) {
                     SearchPill(onClick = { onOpenDrawer(true) }, onRemove = { viewModel.setSearchBarVisible(false) })
                 }
                 DisposableEffect(Unit) { onDispose { itemBounds.remove("ui:search") } }
             }
-            Spacer(Modifier.height(12.dp))
+            if (landscape) {
+                // Landscape is short on height: clock and search share one row.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    if (layout.showClock) clock()
+                    Spacer(Modifier.weight(1f))
+                    if (layout.showSearchBar) search(Modifier.widthIn(max = 420.dp).padding(bottom = 8.dp))
+                }
+            } else {
+                if (layout.showClock) clock()
+                if (layout.showSearchBar) search(Modifier.widthIn(max = 560.dp).align(Alignment.CenterHorizontally))
+            }
+            Spacer(Modifier.height(if (landscape) 4.dp else 12.dp))
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { onGridBounds(it.boundsInRoot()) }) {
-            val cellW = maxWidth / HOME_COLUMNS
+            val cellW = maxWidth / columns
             val cellH = maxHeight / rows
+            // Shrink icons when cells are too short for icon + label (e.g. a tablet in landscape).
+            val iconSize = minOf(baseIcon, cellH - 40.dp, cellW - 12.dp).coerceAtLeast(32.dp)
             val density = LocalDensity.current
             val cellWpx = with(density) { cellW.toPx() }
             val cellHpx = with(density) { cellH.toPx() }
 
             fun targetOf(d: Drag): Pair<Int, Int> {
-                val x = ((d.placed.x * cellWpx + d.offset.x) / cellWpx).roundToInt().coerceIn(0, HOME_COLUMNS - d.placed.w)
+                val x = ((d.placed.x * cellWpx + d.offset.x) / cellWpx).roundToInt().coerceIn(0, columns - d.placed.w)
                 val y = ((d.placed.y * cellHpx + d.offset.y) / cellHpx).roundToInt().coerceIn(0, rows - d.placed.h)
                 return x to y
             }
@@ -353,6 +388,7 @@ private fun HomePageContent(
                 )
             }
 
+            CompositionLocalProvider(LocalIconSize provides iconSize) {
             placed.forEach { p ->
                 key(p.item.cellKey) {
                     val itemKey = p.item.cellKey
@@ -371,7 +407,7 @@ private fun HomePageContent(
                             is HomeItem.FolderRef -> layout.folders[item.id]?.let { folder ->
                                 HomeFolderTile(item, folder.name, folder.apps.mapNotNull(appsByKey::get), viewModel, mover, callbacks) { onOpenFolder(folder.id) }
                             }
-                            is HomeItem.Widget -> HomeWidget(item, rows, viewModel, mover, callbacks)
+                            is HomeItem.Widget -> HomeWidget(item, columns, rows, viewModel, mover, callbacks)
                         }
                     }
                 }
@@ -404,6 +440,7 @@ private fun HomePageContent(
                     }
                 }
             }
+            } // CompositionLocalProvider
         }
     }
 }
@@ -538,6 +575,7 @@ private fun AppWidgetHostView.reportSizeDp(width: Float, height: Float) {
 @Composable
 private fun HomeWidget(
     widget: HomeItem.Widget,
+    columns: Int,
     rows: Int,
     viewModel: LauncherViewModel,
     mover: PageMover,
@@ -586,8 +624,9 @@ private fun HomeWidget(
 
     if (resizing) {
         ResizeDialog(
-            spanX = widget.spanX,
+            spanX = widget.spanX.coerceAtMost(columns),
             spanY = widget.spanY.coerceAtMost(rows),
+            maxX = columns,
             maxY = rows,
             onDismiss = { resizing = false },
             onConfirm = { x, y -> resizing = false; viewModel.resizeWidget(widget.id, x, y) },
@@ -596,7 +635,7 @@ private fun HomeWidget(
 }
 
 @Composable
-private fun ResizeDialog(spanX: Int, spanY: Int, maxY: Int, onDismiss: () -> Unit, onConfirm: (Int, Int) -> Unit) {
+private fun ResizeDialog(spanX: Int, spanY: Int, maxX: Int, maxY: Int, onDismiss: () -> Unit, onConfirm: (Int, Int) -> Unit) {
     var x by remember { mutableStateOf(spanX) }
     var y by remember { mutableStateOf(spanY) }
     AlertDialog(
@@ -604,11 +643,39 @@ private fun ResizeDialog(spanX: Int, spanY: Int, maxY: Int, onDismiss: () -> Uni
         title = { Text("Resize widget") },
         text = {
             Column {
-                Stepper("Width", x, 1..HOME_COLUMNS) { x = it }
+                Stepper("Width", x, 1..maxX) { x = it }
                 Stepper("Height", y, 1..maxY) { y = it }
             }
         },
         confirmButton = { TextButton(onClick = { onConfirm(x, y) }) { Text("Done") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun GridDialog(columns: Int, rows: Int, onDismiss: () -> Unit, onConfirm: (Int, Int) -> Unit) {
+    var c by remember { mutableStateOf(columns) }
+    var r by remember { mutableStateOf(rows) }
+    val (suggestedC, suggestedR) = defaultGridFor(LocalConfiguration.current.smallestScreenWidthDp)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Home screen grid") },
+        text = {
+            Column {
+                Stepper("Columns", c, GRID_COLUMNS_RANGE) { c = it }
+                Stepper("Rows", r, GRID_ROWS_RANGE) { r = it }
+                Text(
+                    "Suggested for this screen: $suggestedC × $suggestedR. Icons keep their spot when it still fits; " +
+                        "anything that doesn't moves to a free cell or the next page.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                if (c != suggestedC || r != suggestedR) {
+                    TextButton(onClick = { c = suggestedC; r = suggestedR }) { Text("Use suggested") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(c, r) }) { Text("Done") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
@@ -637,7 +704,7 @@ private fun PageIndicator(count: Int, current: Int) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ClockGlance(onClick: () -> Unit, onRemove: () -> Unit, onEasterEgg: () -> Unit) {
+private fun ClockGlance(compact: Boolean, onClick: () -> Unit, onRemove: () -> Unit, onEasterEgg: () -> Unit) {
     // Tapping the date 5 times in a row (within 2 s) toggles the hidden bear icons.
     var dateTaps by remember { mutableStateOf(0) }
     var firstTapAt by remember { mutableLongStateOf(0L) }
@@ -663,12 +730,13 @@ private fun ClockGlance(onClick: () -> Unit, onRemove: () -> Unit, onEasterEgg: 
     Box {
         Column(
             Modifier
-                .padding(top = 24.dp, start = 8.dp)
+                .padding(top = if (compact) 4.dp else 24.dp, start = 8.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .combinedClickable(onClick = onClick, onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true })
                 .padding(8.dp),
         ) {
-            Text(time, style = MaterialTheme.typography.displayLarge.copy(color = Color.White, fontWeight = FontWeight.Light, shadow = TextShadow))
+            val timeStyle = if (compact) MaterialTheme.typography.displayMedium else MaterialTheme.typography.displayLarge
+            Text(time, style = timeStyle.copy(color = Color.White, fontWeight = FontWeight.Light, shadow = TextShadow))
             Text(
                 date,
                 style = MaterialTheme.typography.titleMedium.copy(color = Color.White, shadow = TextShadow),
@@ -750,9 +818,14 @@ private fun Dock(
         return (from + (dragOffset / slotWidthPx).roundToInt()).coerceIn(0, apps.lastIndex)
     }
 
+    val iconSize = LocalIconSize.current
+    // On wide screens the dock stays a compact bar in the middle instead of stretching edge to edge.
+    val maxDockWidth = (iconSize + 40.dp) * layout.dockCapacity.coerceAtLeast(apps.size) + 16.dp
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
     Box(
         Modifier
             .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)
+            .widthIn(max = maxDockWidth)
             .fillMaxWidth()
             .onGloballyPositioned { onBounds(it.boundsInRoot()) }
             .clip(RoundedCornerShape(28.dp))
@@ -805,7 +878,7 @@ private fun Dock(
             val slotDp = with(density) { slotWidthPx.toDp() }
             // Where it will land.
             Box(
-                Modifier.offset(x = slotDp * to).width(slotDp).height(IconSize + 16.dp).padding(2.dp)
+                Modifier.offset(x = slotDp * to).width(slotDp).height(iconSize + 16.dp).padding(2.dp)
                     .border(2.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(18.dp)),
             )
             // The icon under the finger.
@@ -813,10 +886,11 @@ private fun Dock(
                 Modifier
                     .offset { IntOffset((slotWidthPx * from + dragOffset).roundToInt(), 0) }
                     .width(slotDp)
-                    .height(IconSize + 16.dp)
+                    .height(iconSize + 16.dp)
                     .graphicsLayer { scaleX = 1.1f; scaleY = 1.1f },
                 contentAlignment = Alignment.Center,
             ) { AppIconImage(app) }
         }
+    }
     }
 }

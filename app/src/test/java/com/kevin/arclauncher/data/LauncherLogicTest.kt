@@ -67,7 +67,7 @@ class LauncherLogicTest {
     @Test
     fun dockIsCapped() {
         val out = LauncherLayout().addToDock((1..8).map { "app$it" })
-        assertEquals(DOCK_CAPACITY, out.dock.size)
+        assertEquals(MIN_DOCK_CAPACITY, out.dock.size)
     }
 
     @Test
@@ -104,10 +104,10 @@ class LauncherLogicTest {
         val w = HomeItem.Widget(7, 4, 2)
         var l = LauncherLayout().addPage(0).addWidget(1, w)
         assertEquals(listOf<HomeItem>(w), l.pages[1].items)
-        l = l.resizeWidget(7, 9, 9, 4)
+        l = l.resizeWidget(7, 9, 9)
         val resized = l.pages[1].items.single() as HomeItem.Widget
         assertEquals(4, resized.spanX)
-        assertEquals(MAX_WIDGET_SPAN_Y, resized.spanY)
+        assertEquals(DEFAULT_ROWS, resized.spanY)
         l = l.moveToPage(resized, 1, 0)
         assertEquals(listOf<HomeItem>(resized), l.pages[0].items)
         assertTrue(l.removeWidget(7).allItems.isEmpty())
@@ -127,10 +127,10 @@ class LauncherLogicTest {
 
     @Test
     fun overflowSpillsOntoANewPage() {
-        val apps = (1..FIRST_PAGE_ROWS * HOME_COLUMNS + 3).map { HomeItem.App("app$it") }
+        val apps = (1..(DEFAULT_ROWS - 1) * DEFAULT_COLUMNS + 3).map { HomeItem.App("app$it") }
         val out = LauncherLayout(pages = listOf(HomePage(apps))).normalized()
         assertEquals(2, out.pages.size)
-        assertEquals(FIRST_PAGE_ROWS * HOME_COLUMNS, out.pages[0].items.size)
+        assertEquals((DEFAULT_ROWS - 1) * DEFAULT_COLUMNS, out.pages[0].items.size)
         assertEquals(3, out.pages[1].items.size)
         assertEquals(Cell(0, 0), out.pages[1].cells[apps.last().let { apps[apps.size - 3] }.cellKey])
     }
@@ -167,8 +167,8 @@ class LauncherLogicTest {
         assertEquals(1, l.homePage)
         l = l.removePage(0)
         assertEquals(0, l.homePage)
-        assertEquals(FIRST_PAGE_ROWS, l.rowsFor(0))
-        assertEquals(PAGE_ROWS, l.copy(showClock = false).rowsFor(0))
+        assertEquals(DEFAULT_ROWS - 1, l.rowsFor(0))
+        assertEquals(DEFAULT_ROWS, l.copy(showClock = false).rowsFor(0))
     }
 
     @Test
@@ -205,5 +205,46 @@ class LauncherLogicTest {
         assertEquals("bb_mail", IconPack.drawableFor(map, "com.bar", "com.bar.Anything"))
         assertEquals(null, IconPack.drawableFor(map, "com.baz", "com.baz.Main"))
     }
-}
 
+    @Test
+    fun gridDefaultsBySmallestWidth() {
+        assertEquals(4 to 6, defaultGridFor(411))
+        assertEquals(5 to 5, defaultGridFor(673))
+        assertEquals(6 to 5, defaultGridFor(800))
+    }
+
+    @Test
+    fun widerGridKeepsCellsAndAllowsWiderDock() {
+        val a = HomeItem.App("a")
+        var l = LauncherLayout(pages = listOf(HomePage(listOf(a)))).normalized()
+        l = l.moveItem(0, a, 3, 2)!!.withGrid(6, 5).normalized()
+        assertEquals(Cell(3, 2), l.pages[0].cells[a.cellKey])
+        assertEquals(6, l.dockCapacity)
+        assertEquals(6, l.addToDock((1..9).map { "d$it" }).dock.size)
+        // a 6-wide widget fits the wider grid
+        assertTrue(l.addWidget(0, HomeItem.Widget(1, 6, 1)).normalized().moveItem(0, HomeItem.Widget(1, 6, 1), 0, 3) != null)
+    }
+
+    @Test
+    fun smallerGridReflowsWithoutLosingItems() {
+        val apps = (1..20).map { HomeItem.App("a$it") }
+        val l = LauncherLayout(pages = listOf(HomePage(apps))).normalized().withGrid(3, 3).normalized()
+        assertEquals(apps.toSet(), l.allItems.toSet())
+        assertTrue(l.pages.all { p -> p.cells.values.all { it.x < 3 && it.y < 3 } })
+    }
+
+    @Test
+    fun shrinkingTheDockNeverDropsApps() {
+        val l = LauncherLayout().withGrid(8, 5).addToDock((1..8).map { "d$it" }).withGrid(4, 6)
+        assertEquals(8, l.dock.size)
+        assertEquals(8, l.addToDock(listOf("new")).dock.size)
+    }
+
+    @Test
+    fun gridIsClamped() {
+        val l = LauncherLayout().withGrid(1, 99)
+        assertEquals(GRID_COLUMNS_RANGE.first, l.columns)
+        assertEquals(GRID_ROWS_RANGE.last, l.rows)
+        assertTrue(l.gridChosen)
+    }
+}

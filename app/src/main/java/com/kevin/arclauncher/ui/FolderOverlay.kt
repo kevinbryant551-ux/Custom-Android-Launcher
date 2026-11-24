@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -76,7 +77,7 @@ fun FolderOverlay(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
             // Swallow taps on the panel so they don't reach the scrim and close it.
-            modifier = Modifier.fillMaxWidth(0.88f).pointerInput(Unit) { detectTapGestures { } },
+            modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(0.88f).pointerInput(Unit) { detectTapGestures { } },
         ) {
             Column(Modifier.padding(16.dp)) {
                 TextField(

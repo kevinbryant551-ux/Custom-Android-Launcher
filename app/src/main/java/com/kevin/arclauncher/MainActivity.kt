@@ -6,7 +6,9 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -55,11 +57,29 @@ class MainActivity : ComponentActivity(), LauncherActions {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        applyOrientationPolicy(resources.configuration)
         setContent {
             ArcTheme {
                 LauncherRoot(viewModel, this)
             }
         }
+    }
+
+    // configChanges covers rotation and folding, so the activity isn't recreated; re-check the policy
+    // when a foldable opens or closes.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyOrientationPolicy(newConfig)
+    }
+
+    /**
+     * Phones stay portrait (their 4-column grid is too tall for landscape), like the stock launcher.
+     * Tablets and unfolded foldables follow the system's auto-rotate setting.
+     */
+    private fun applyOrientationPolicy(config: Configuration) {
+        val wanted = if (config.smallestScreenWidthDp < 600) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (requestedOrientation != wanted) requestedOrientation = wanted
     }
 
     // The host only receives widget updates while listening; stop when we're not visible.

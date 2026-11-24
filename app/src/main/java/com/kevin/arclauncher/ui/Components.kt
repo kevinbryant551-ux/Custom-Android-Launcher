@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,12 +55,23 @@ import kotlin.math.abs
 
 val LocalIconLoader = staticCompositionLocalOf<IconLoader> { error("IconLoader not provided") }
 
+/** Phone icon size; larger screens use [baseIconSize]. Read the current size from [LocalIconSize]. */
 val IconSize = 52.dp
+
+/** Icon size for a screen whose shorter side is [smallestWidthDp]: bigger icons on tablets. */
+fun baseIconSize(smallestWidthDp: Int): Dp = when {
+    smallestWidthDp >= 720 -> 64.dp
+    smallestWidthDp >= 600 -> 58.dp
+    else -> IconSize
+}
+
+/** Icon size for the current area. The home grid lowers it when its cells are short (tablet landscape). */
+val LocalIconSize = compositionLocalOf { IconSize }
 
 private val LabelShadow = Shadow(Color.Black.copy(alpha = 0.7f), Offset(0f, 1.5f), 6f)
 
 @Composable
-fun AppIconImage(app: AppEntry, size: Dp = IconSize, modifier: Modifier = Modifier) {
+fun AppIconImage(app: AppEntry, size: Dp = LocalIconSize.current, modifier: Modifier = Modifier) {
     val loader = LocalIconLoader.current
     val bitmap by produceState(loader.cached(app.key), app.key, loader.version) { value = loader.load(app) }
     Box(modifier.size(size)) {
@@ -131,7 +143,7 @@ fun BoxScope.SelectionCheck(checked: Boolean) {
 
 /** A folder: rounded tile with up to four mini icons in a 2x2 grid. */
 @Composable
-fun FolderIcon(apps: List<AppEntry>, size: Dp = IconSize) {
+fun FolderIcon(apps: List<AppEntry>, size: Dp = LocalIconSize.current) {
     val mini = (size - 14.dp) / 2
     Box(
         Modifier.size(size).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.24f)),
